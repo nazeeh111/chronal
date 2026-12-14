@@ -2,7 +2,11 @@
 
 Chronal implements statistical learning with ridge regression and a file-based language-model research interface. The Python package makes no language-model, credential or network calls. The user may use an assistant already available to them. This avoids a mandatory API subscription, provider stack or multi-agent graph.
 
-After development evaluation, give `development/ai-review-packet.json` to the assistant with a prompt such as:
+After development evaluation, run `chronal verify RUN --replay` using the matching source. This checks the assistant packet against the registered development results. Reproduction of a development-only directory leaves the holdout unopened.
+
+Inspect `development/ai-review-packet.json` before sharing it. A new plan sets `review_packet_version` to 2 and keeps the `data_metadata` map empty. Author-supplied notes stay in the local dataset and reports. Historical packets can include them. Candidate names and aggregate results may also be sensitive.
+
+When appropriate, share only the reviewed packet. A possible prompt is
 
 > Read this development-only research packet. Critique the proposed mechanism, selection process, turnover, risk and cost sensitivity. Identify a reason the apparent result might fail. Return at most two bounded candidate objects using the supplied fields, together with a plain-language rationale kept outside the JSON. Treat synthetic outcomes as engineering evidence only. Do not claim future profitability or ask for credentials.
 

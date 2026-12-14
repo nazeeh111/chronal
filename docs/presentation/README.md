@@ -1,12 +1,12 @@
 # Selection is not a profit
 
-This worked case runs current-main Chronal on its existing **fictional seed 17 prices**, original four registered candidates, equal-weight baseline, windows and execution assumptions. It is an implemented product workflow, not a new study, live trading result or search for a better strategy.
+This worked case records the output of source [7380086](https://github.com/nazeeh111/chronal/tree/7380086f6240aa4204c0360cffbb4d59b7aa3f46) on its existing **fictional seed 17 prices**, original four registered candidates, equal-weight baseline, windows and execution assumptions. It is an implemented product workflow, not a new study, live trading result or search for a better strategy.
 
 ## Freeze information, then open the holdout
 
-The first fit uses sessions `[0,252)`, followed by a two-session purge gap. Development evaluates376 sessions `[254,630)` with six expanding fits. Every ridge training-label endpoint stays strictly before that fit's exclusive cutoff:251<252,314<315,377<378,440<441,503<504 and566<567. Features use available bars; the ridge model and scaler are fitted using training data, not the final holdout. Development numerical input is truncated before session 630.
+The first fit uses sessions `[0,252)`, followed by a two-session purge gap. Development evaluates 376 sessions `[254,630)` with six expanding fits. Every ridge training-label endpoint stays strictly before that fit's exclusive cutoff. The six comparisons are 251 < 252, 314 < 315, 377 < 378, 440 < 441, 503 < 504 and 566 < 567. Features use available bars; the ridge model and scaler are fitted using training data, not the final holdout. Development numerical input is truncated before session 630.
 
-Chronal selects `trend60` by development-only zero-risk-free Sharpe, with the documented lexical tie break. The final126-session holdout `[630,756)` evaluates only that frozen candidate and equal weight, with two ordinary expanding fits. Holdout prices or results do not enter the development-only assistant packet. This is an explicit software boundary, not a secret vault: the operator can read the input CSV and perform other trials.
+Chronal selects `trend60` by development-only zero-risk-free Sharpe, with the documented lexical tie break. The final 126-session holdout `[630,756)` evaluates only that frozen candidate and equal weight, with two ordinary expanding fits. Holdout prices or results do not enter the development-only assistant packet. This is an explicit software boundary, not a secret vault: the operator can read the input CSV and perform other trials.
 
 <picture><source media="(max-width: 600px)" srcset="chronology-mobile.svg"><img src="chronology.svg" alt="Chronological training, gap, development and holdout boundaries; all selected and baseline equity values show a positive development choice followed by a losing holdout. The first simulated fill reconciles adverse execution, commission and remaining cash." width="100%"></picture>
 
@@ -20,7 +20,7 @@ The held selected path incurs **233.4856705413** commission units; spread/slippa
 
 ## Reconcile one fill and one constraint
 
-At close session 630, the selected strategy requests a buy of fractional `SYN_C` shares. It fills at the later open631:
+At close session 630, the selected strategy requests a buy of fractional `SYN_C` shares. It fills at the later open 631:
 
 ```text
 412.8366488298134 shares × 121.1132784400928 reference = 50,000.0000
@@ -37,7 +37,9 @@ At development session 476, the `SYN_A` request is constrained by shared cash: 2
 
 ## Use the current report and take the evidence
 
-[Open the current-source development report](worked-run/development/report.html) · [holdout report](worked-run/holdout/report.html) · [download complete portable example](worked-example.zip).
+The HTML and screenshots below are archived outputs. For a current report, run the [fresh demo](../../README.md#try-the-complete-workflow). The historical dollar symbol represents fictional account units.
+
+[Open the recorded development report](worked-run/development/report.html) · [holdout report](worked-run/holdout/report.html) · [download complete portable example](worked-example.zip).
 
 Download/extract the repository or ZIP; GitHub displays HTML source. Both reports are offline files with inline scripts/styles/data and no external requests. Press `/` for the command bar, then use:
 
@@ -52,7 +54,9 @@ The native plan/data/candidates, complete development/holdout results, manifests
 
 ## Why this new packet exists
 
-The historical `examples/demo` files retain code fingerprint `9723bcd2…`; current main's package fingerprint differs. The strict verifier correctly refuses that record under current source. No old manifest, source hash or numerical record was rewritten to hide it. This current-source run uses the same supplied input/candidates/settings through **plan → research → holdout → verify --replay**. Its numerical paths reproduce the historical outcome; its new source/environment identity is recorded honestly. The historical plan says Python 3.14.7; this verified run uses existing CPython 3.14.10 and NumPy 2.5.4.
+The [earlier demo](../../examples/demo/) records code fingerprint `9723bcd2…`. The worked run and portable ZIP record `53ec7a03…`. A later edit to `chronal/report.py` changed the package fingerprint even though the evaluation code stayed the same. The ZIP retains its own matching package, and the checked-in reports remain byte-identical.
+
+To compare the historical numbers under the installed code, run `python -m chronal reproduce docs/presentation/worked-run` from the checkout root. The [comparison receipt](../REPRODUCE.md) records the earlier source, the current source, the observed stages and whether the report was re-rendered. Only a matching source can pass strict verification.
 
 ## Keep the boundary and credits
 

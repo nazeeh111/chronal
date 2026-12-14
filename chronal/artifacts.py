@@ -4,6 +4,7 @@ import csv
 import hashlib
 import json
 import platform
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -18,6 +19,7 @@ from .evaluation import (
     baseline_spec,
     choose_candidate,
     evaluate_region,
+    metrics,
     paired_block_interval,
     stress_suite,
 )
@@ -65,12 +67,24 @@ def seal(folder, *, parent_hash=None):
     )
 
 
+def _check_manifest(manifest):
+    if (
+        not isinstance(manifest, dict)
+        or set(manifest) != {"schema_version", "files", "parent_plan_sha256"}
+        or type(manifest["schema_version"]) is not int
+        or manifest["schema_version"] != 1
+        or not isinstance(manifest["files"], dict)
+    ):
+        raise ValueError("expected schema 1 file manifest")
+
+
 def verify_files(folder):
     folder = Path(folder)
     manifest_path = folder / "manifest.json"
     if manifest_path.is_symlink():
         raise ValueError("manifest must not be a symbolic link")
     expected = read(manifest_path)
+    _check_manifest(expected)
     if expected["files"] != file_map(folder):
         raise ValueError(f"bundle content changed or files are missing: {folder.name}")
     return expected
@@ -101,7 +115,7 @@ class FreshDirectory:
             shutil.rmtree(self.temporary)
 
 
-def make_plan(data, specs, research, execution, destination):
+def _registry(data, specs, research):
     start, holdout_start = research.boundaries(len(data.close))
     if any(s.name == "equal" and s != baseline_spec() for s in specs):
         raise ValueError("the reserved equal baseline must match the built-in risk-matched baseline")
@@ -111,87 +125,105 @@ def make_plan(data, specs, research, execution, destination):
         raise ValueError("need 1–15 uniquely named candidates plus the baseline")
     if any(s.lookback >= research.train_size - research.gap - 3 for s in specs):
         raise ValueError("lookback is too long for the first training window")
+    return start, holdout_start, specs
+
+
+def _declaration(folder, data, specs, research, execution, start, holdout_start):
+    return {
+        "review_packet_version": 2,
+        "schema_version": 1,
+        "chronal_version": __version__,
+        "code_sha256": code_fingerprint(),
+        "data_fingerprint": data.fingerprint,
+        "input_sha256": sha(folder / "input.csv"),
+        "metadata_sha256": sha(folder / "metadata.json"),
+        "candidate_sha256": sha(folder / "candidates.json"),
+        "research": research.to_dict(),
+        "execution": execution.to_dict(),
+        "development_start": start,
+        "holdout_start": holdout_start,
+        "sessions": len(data.close),
+        "assets": list(data.assets),
+        "selection_rule": "highest development zero-risk-free-rate Sharpe; lexical tie break; undefined ranks last",
+        "registered_candidates": len(specs) - 1,
+        "environment": {"python": platform.python_version(), "numpy": np.__version__},
+        "limitations": [
+            "Local hashes detect changes relative to a manifest; they are not signatures or independent timestamps.",
+            "The operator can inspect the input CSV or create another run. This is an explicit holdout boundary, not a tamper-proof vault.",
+            "Candidate count covers this plan only. External and previous manual trials are not discovered automatically.",
+            "Timestamp declarations and data provenance are supplied by the importer, not certified by Chronal.",
+        ],
+    }
+
+
+def make_plan(data, specs, research, execution, destination):
+    start, holdout_start, specs = _registry(data, specs, research)
     with FreshDirectory(destination) as folder:
         write_csv(data, folder / "input.csv")
         dump(folder / "metadata.json", dict(data.metadata))
         dump(folder / "candidates.json", [s.to_dict() for s in specs])
-        plan = {
-            "schema_version": 1,
-            "chronal_version": __version__,
-            "code_sha256": code_fingerprint(),
-            "data_fingerprint": data.fingerprint,
-            "input_sha256": sha(folder / "input.csv"),
-            "metadata_sha256": sha(folder / "metadata.json"),
-            "candidate_sha256": sha(folder / "candidates.json"),
-            "research": research.to_dict(),
-            "execution": execution.to_dict(),
-            "development_start": start,
-            "holdout_start": holdout_start,
-            "sessions": len(data.close),
-            "assets": list(data.assets),
-            "selection_rule": "highest development zero-risk-free-rate Sharpe; lexical tie break; undefined ranks last",
-            "registered_candidates": len(specs) - 1,
-            "environment": {"python": platform.python_version(), "numpy": np.__version__},
-            "limitations": [
-                "Local hashes detect changes relative to a manifest; they are not signatures or independent timestamps.",
-                "The operator can inspect the input CSV or create another run. This is an explicit holdout boundary, not a tamper-proof vault.",
-                "Candidate count covers this plan only. External and previous manual trials are not discovered automatically.",
-                "Timestamp declarations and data provenance are supplied by the importer, not certified by Chronal.",
-            ],
-        }
+        plan = _declaration(folder, data, specs, research, execution, start, holdout_start)
         dump(folder / "plan.json", plan)
         seal(folder)
     return plan
 
 
 def open_plan(folder):
+    plan, data, specs, research, execution, _ = _load_plan(folder, reproduce=False)
+    return plan, data, specs, research, execution
+
+
+def _load_plan(folder, *, reproduce):
     root = Path(folder)
     if root.is_symlink() or (root / "manifest.json").is_symlink():
         raise ValueError("plan paths must not be symbolic links")
     # Root manifest intentionally covers only lock files, not later result directories.
     manifest = read(root / "manifest.json")
     expected_names = {"input.csv", "metadata.json", "candidates.json", "plan.json"}
-    if set(manifest["files"]) != expected_names:
+    _check_manifest(manifest)
+    if manifest["parent_plan_sha256"] is not None or set(manifest["files"]) != expected_names:
         raise ValueError("invalid plan manifest")
     for name, digest in manifest["files"].items():
         path = root / name
         if path.is_symlink() or sha(path) != digest:
             raise ValueError(f"plan input changed: {name}")
     plan = read(root / "plan.json")
-    if plan["code_sha256"] != code_fingerprint():
-        raise ValueError(
-            "package source differs from the locked plan; retain the original source or create a fresh plan"
-        )
+    identity = _source(plan, reproduce=reproduce)
     data = load_csv(root / "input.csv", metadata=read(root / "metadata.json"))
     if data.fingerprint != plan["data_fingerprint"]:
         raise ValueError("semantic data fingerprint mismatch")
     specs = load_specs(root / "candidates.json")
-    return plan, data, specs, ResearchConfig(**plan["research"]), ExecutionConfig(**plan["execution"])
+    research = ResearchConfig(**plan["research"])
+    execution = ExecutionConfig(**plan["execution"])
+    start, boundary, registry = _registry(data, specs, research)
+    if specs != registry:
+        raise ValueError("candidate file is missing the registered baseline")
+    expected = _declaration(root, data, specs, research, execution, start, boundary)
+    expected.update(code_sha256=plan["code_sha256"], environment=plan["environment"])
+    if reproduce and not identity["source_matches"] and "review_packet_version" not in plan:
+        del expected["review_packet_version"]
+    _compare(expected, plan, "plan", exact=True)
+    return plan, data, specs, research, execution, identity
 
 
-def validated_selection(root, plan, specs):
+def validated_selection(root, plan, specs, *, payload=None):
     """Verify the selection's semantics, beyond its content hash."""
     root = Path(root)
     selection = read(root / "development" / "selection.json")
-    payload = read(root / "development" / "results.json")
-    if selection["plan_sha256"] != sha(root / "plan.json") or payload["plan"] != plan:
-        raise ValueError("selection or results belong to a different plan")
-    expected = choose_candidate(payload["results"])
+    if payload is None:
+        payload = read(root / "development" / "results.json")
     registry = {spec.name: spec for spec in specs}
-    if (
-        payload["stage"] != "development"
-        or payload["winner"] != expected
-        or selection["strategy"] != registry[expected].to_dict()
-        or selection["selection_rule"] != plan["selection_rule"]
-    ):
-        raise ValueError(
-            "frozen selection does not match the development selection rule and registered specification"
-        )
     if set(payload["results"]) != set(registry):
         raise ValueError("development candidate registry does not match the plan")
-    for name, value in payload["results"].items():
-        if value["spec"] != registry[name].to_dict():
-            raise ValueError("evaluated candidate differs from its registered specification")
+    expected = choose_candidate(payload["results"])
+    if payload["stage"] != "development" or payload["winner"] != expected:
+        raise ValueError("frozen selection does not match the development selection rule")
+    _compare(
+        _selection(sha(root / "plan.json"), registry[expected], plan),
+        selection,
+        "frozen selection",
+        exact=True,
+    )
     return registry[expected]
 
 
@@ -247,6 +279,38 @@ def write_region(folder, plan, data, results, *, stage, winner, uncertainty, str
     return payload
 
 
+def _selection(digest, candidate, plan):
+    return {"strategy": candidate.to_dict(), "plan_sha256": digest, "selection_rule": plan["selection_rule"]}
+
+
+def _review_packet(plan_hash, data, specs, payload):
+    """Project only registered development evidence. Metadata may include private notes."""
+    start, stop = payload["plan"]["development_start"], len(data.close)
+    results, winner = payload["results"], payload["winner"]
+    stress, uncertainty = payload["stress"], payload["uncertainty"]
+    return {
+        "purpose": "Critique development evidence and propose bounded hypotheses for a NEW plan.",
+        "instructions": [
+            "Do not claim historical predictive skill from this synthetic demonstration.",
+            "Consider cash, risk, turnover, selection bias and the equal baseline.",
+            "Do not request credentials, call paid APIs or generate executable strategy code.",
+            "Return a JSON list of StrategySpec objects. Hypotheses need a fresh chronological test.",
+            "Holdout observations and holdout results are excluded from this packet.",
+        ],
+        "development_range": [str(data.close_time[start]), str(data.close_time[stop - 1])],
+        "data_metadata": {},
+        "plan_sha256": plan_hash,
+        "candidate_metrics": {name: value["metrics"] for name, value in results.items()},
+        "candidate_specs": [s.to_dict() for s in specs],
+        "selected_candidate": winner,
+        "stress": stress,
+        "conditional_uncertainty": uncertainty,
+        "allowed_kinds": ["equal_weight", "momentum", "trend", "ridge"],
+        "fields": StrategySpec("example", "momentum").to_dict(),
+        "provenance_note": "Record the model, date, prompt and unedited response alongside a new candidate file.",
+    }
+
+
 def run_development(root):
     root = Path(root)
     plan, data, specs, research, execution = open_plan(root)
@@ -274,36 +338,9 @@ def run_development(root):
             uncertainty=uncertainty,
             stress=stress,
         )
-        dump(
-            folder / "selection.json",
-            {
-                "strategy": candidate.to_dict(),
-                "plan_sha256": sha(root / "plan.json"),
-                "selection_rule": plan["selection_rule"],
-            },
-        )
-        packet = {
-            "purpose": "Critique development evidence and propose bounded hypotheses for a NEW plan.",
-            "instructions": [
-                "Do not claim historical predictive skill from this synthetic demonstration.",
-                "Consider cash, risk, turnover, selection bias and the equal baseline.",
-                "Do not request credentials, call paid APIs or generate executable strategy code.",
-                "Return a JSON list of StrategySpec objects. Hypotheses need a fresh chronological test.",
-                "Holdout observations and holdout results are excluded from this packet.",
-            ],
-            "development_range": [str(data.close_time[start]), str(data.close_time[stop - 1])],
-            "data_metadata": dict(data.metadata),
-            "plan_sha256": sha(root / "plan.json"),
-            "candidate_metrics": {name: value["metrics"] for name, value in results.items()},
-            "candidate_specs": [s.to_dict() for s in specs],
-            "selected_candidate": winner,
-            "stress": stress,
-            "conditional_uncertainty": uncertainty,
-            "allowed_kinds": ["equal_weight", "momentum", "trend", "ridge"],
-            "fields": StrategySpec("example", "momentum").to_dict(),
-            "provenance_note": "Record the model, date, prompt and unedited response alongside a new candidate file.",
-        }
-        dump(folder / "ai-review-packet.json", packet)
+        digest = sha(root / "plan.json")
+        dump(folder / "selection.json", _selection(digest, candidate, plan))
+        dump(folder / "ai-review-packet.json", _review_packet(digest, data, specs, payload))
         seal(folder, parent_hash=sha(root / "plan.json"))
     return payload
 
@@ -378,94 +415,197 @@ def check_ledger(data, simulation):
 
 
 def verify_bundle(root, *, replay=False):
-    root = Path(root)
-    if (root / "registration.json").exists() and not (root / "plan.json").exists():
+    """Strict verification always requires the recorded source and renderer."""
+    return _check_bundle(Path(root), replay=replay, reproduce=False)
+
+
+def reproduce_bundle(root):
+    """Recompute saved evidence locally. Never open an unobserved holdout."""
+    return _check_bundle(Path(root), replay=True, reproduce=True)
+
+
+def _check_bundle(root, *, replay, reproduce):
+    if (root / "registration.json").exists():
+        if (root / "plan.json").exists():
+            raise ValueError("ambiguous bundle contains both a run plan and a study registration")
         from .study import verify_study
 
-        return verify_study(root, replay=replay)
-    plan, data, specs, research, execution = open_plan(root)
-    checked = []
+        return verify_study(root, replay=replay, reproduce=reproduce)
+    plan, data, specs, research, execution, identity = _load_plan(root, reproduce=reproduce)
+    details = {}
+    plan_hash = sha(root / "plan.json")
+    candidate = None
+    if reproduce and not (root / "development").is_dir():
+        raise ValueError("no recorded development results to reproduce")
     for stage in ("development", "holdout"):
         folder = root / stage
-        if not folder.exists():
+        if not folder.exists() and not folder.is_symlink():
             continue
+        if folder.is_symlink() or not folder.is_dir():
+            raise ValueError(f"expected {stage} result directory")
+        dev = stage == "development"
         manifest = verify_files(folder)
-        if manifest["parent_plan_sha256"] != sha(root / "plan.json"):
+        required = {"results.json", "report.html", "equity.csv", "fills.csv"}
+        if dev:
+            required |= {"selection.json", "ai-review-packet.json"}
+        if required != manifest["files"].keys():
+            raise ValueError(f"{stage} file set differs at {min(required ^ manifest['files'].keys())}")
+        if manifest["parent_plan_sha256"] != plan_hash:
             raise ValueError(f"{stage} plan link mismatch")
         payload = read(folder / "results.json")
-        candidate = validated_selection(root, plan, specs)
-        if payload["plan"] != plan or payload["stage"] != stage or payload["winner"] != candidate.name:
-            raise ValueError("result stage, plan or winner does not match the frozen selection")
-        region_data = data.subset(plan["holdout_start"]) if stage == "development" else data
+        if type(payload.get("schema_version")) is not int or payload["schema_version"] != 1:
+            raise ValueError(f"{stage} result schema version differs")
+        region = data.subset(plan["holdout_start"]) if dev else data
+        start = plan["development_start"] if dev else plan["holdout_start"]
+        if dev:
+            candidate = validated_selection(root, plan, specs, payload=payload)
+            expected = _review_packet(plan_hash, region, specs, payload)
+            if "review_packet_version" not in plan:
+                # Earlier versions copied every author-supplied metadata string.
+                expected["data_metadata"] = dict(region.metadata)
+            _compare(expected, read(folder / "ai-review-packet.json"), "ai-review-packet", exact=True)
+        if candidate is None or payload["stage"] != stage or payload["winner"] != candidate.name:
+            raise ValueError("result stage or winner does not match the frozen selection")
+        _compare(plan, payload["plan"], f"{stage}.plan", exact=True)
         if (
-            payload["dates"] != [str(value) + "Z" for value in region_data.close_time]
+            payload["dates"] != [str(value) + "Z" for value in region.close_time]
             or payload["assets"] != list(data.assets)
             or payload["dataset"] != dict(data.metadata)
         ):
             raise ValueError("report dates, assets or provenance differ from locked data")
-        from .report import render_report
+        selected = specs if dev else [baseline_spec(), candidate]
+        results = payload["results"]
+        if set(results) != {s.name for s in selected}:
+            raise ValueError(f"{stage} strategies differ from registration")
+        if identity["source_matches"]:
+            from .report import render_report
 
-        if (folder / "report.html").read_text(encoding="utf-8") != render_report(payload):
-            raise ValueError("report does not match the result record")
-        for value in payload["results"].values():
-            check_ledger(data, value["simulation"])
-        with tempfile.TemporaryDirectory(prefix="chronal-csv-check-") as temporary:
-            regenerated = Path(temporary)
-            csv_exports(regenerated, region_data, payload["results"])
-            for name in ("equity.csv", "fills.csv"):
-                if (regenerated / name).read_text() != (folder / name).read_text():
-                    raise ValueError(f"CSV export does not match its result ledger: {name}")
+            if (folder / "report.html").read_text(encoding="utf-8") != render_report(payload):
+                raise ValueError("report does not match the result record")
+        _check_accounts(stage, region, start, selected, execution, results)
+        _verify_csv(folder, region, results)
         if replay:
-            subset = data.subset(plan["holdout_start"]) if stage == "development" else data
-            start = plan["development_start"] if stage == "development" else plan["holdout_start"]
-            selected = (
-                specs
-                if stage == "development"
-                else [
-                    baseline_spec(),
-                    StrategySpec(**read(root / "development" / "selection.json")["strategy"]),
-                ]
-            )
-            actual = evaluate_region(subset, selected, research, execution, start, len(subset.close))
-            _compare(actual, payload["results"])
-            if stage == "development" and choose_candidate(actual) != candidate.name:
-                raise ValueError("replayed selection differs")
-            interval = paired_block_interval(
-                actual[candidate.name]["simulation"]["equity"],
-                actual["equal"]["simulation"]["equity"],
-                execution.initial_cash,
-                seed=research.seed,
-            )
-            _compare(interval, payload["uncertainty"])
-            stress = (
-                stress_suite(subset, candidate, research, execution, start, len(subset.close))
-                if stage == "development"
-                else {}
-            )
-            _compare(stress, payload["stress"])
-        checked.append(stage)
+            _replay_region(region, start, selected, research, execution, candidate, payload)
+        details[stage] = {
+            "sessions": len(region.close) - start,
+            "strategies": len(selected),
+            "winner_return": results[candidate.name]["metrics"]["total_return"],
+            "baseline_return": results["equal"]["metrics"]["total_return"],
+            "winner_fills": len(results[candidate.name]["simulation"]["fills"]),
+            "results_sha256": manifest["files"]["results.json"],
+        }
+    if reproduce:
+        return {
+            "kind": "current_source_reproduction",
+            **identity,
+            "plan_sha256": plan_hash,
+            "data_fingerprint": data.fingerprint,
+            "numerical_match": True,
+            "selected": candidate.name,
+            "reports": "regenerated" if identity["source_matches"] else "manifest hashes only",
+            "review_packet": "includes original free-form metadata"
+            if "review_packet_version" not in plan
+            else "metadata withheld",
+            "regions": details,
+        }
     return {
         "valid": True,
-        "ledger_checked": checked,
-        "replayed": checked if replay else [],
+        "ledger_checked": list(details),
+        "replayed": list(details) if replay else [],
         "code_sha256": plan["code_sha256"],
         "data_fingerprint": data.fingerprint,
     }
 
 
-def _compare(actual, expected):
-    if isinstance(expected, dict):
-        if set(actual) != set(expected):
-            raise ValueError("replay fields differ")
+def _check_accounts(stage, region, start, selected, execution, results):
+    for spec in selected:
+        value = results[spec.name]
+        _compare(spec.to_dict(), value["spec"], f"{stage}.{spec.name}.spec", exact=True)
+        sim = value["simulation"]
+        _compare(list(range(start, len(region.close))), sim["indices"], f"{stage}.{spec.name}.indices")
+        if sim["initial_cash"] != execution.initial_cash:
+            raise ValueError("initial cash differs from plan")
+        check_ledger(region, sim)
+        measured = metrics(
+            sim["equity"],
+            execution.initial_cash,
+            total_fees=sim["total_fees"],
+            total_notional=sim["total_notional"],
+        )
+        _compare(measured, value["metrics"], f"{stage}.{spec.name}.metrics")
+
+
+def _verify_csv(folder, region, results):
+    with tempfile.TemporaryDirectory(prefix="chronal-csv-check-") as temporary:
+        regenerated = Path(temporary)
+        csv_exports(regenerated, region, results)
+        for name in ("equity.csv", "fills.csv"):
+            if (regenerated / name).read_text() != (folder / name).read_text():
+                raise ValueError(f"CSV export does not match its result ledger: {name}")
+
+
+def _replay_region(region, start, selected, research, execution, candidate, payload):
+    stage = payload["stage"]
+    dev = stage == "development"
+    results = payload["results"]
+    stop = len(region.close)
+    actual = evaluate_region(region, selected, research, execution, start, stop)
+    _compare(actual, results, f"{stage}.results")
+    if dev and choose_candidate(actual) != candidate.name:
+        raise ValueError("replayed selection differs")
+    interval = paired_block_interval(
+        actual[candidate.name]["simulation"]["equity"],
+        actual["equal"]["simulation"]["equity"],
+        execution.initial_cash,
+        seed=research.seed,
+    )
+    _compare(interval, payload["uncertainty"], f"{stage}.uncertainty")
+    stress = stress_suite(region, candidate, research, execution, start, stop) if dev else {}
+    _compare(stress, payload["stress"], f"{stage}.stress")
+
+
+def _compare(expected, recorded, path="result", *, exact=False):
+    """Only recomputed floating point quantities have a tolerance."""
+    if isinstance(expected, dict) and isinstance(recorded, dict):
+        different = expected.keys() ^ recorded.keys()
+        if different:
+            raise ValueError(f"{path} fields differ at {min(different)}")
         for key in expected:
-            _compare(actual[key], expected[key])
-    elif isinstance(expected, list):
-        if len(actual) != len(expected):
-            raise ValueError("replay lengths differ")
-        for a, b in zip(actual, expected):
-            _compare(a, b)
-    elif isinstance(expected, (int, float)):
-        if not np.isclose(actual, expected, rtol=1e-10, atol=1e-8):
-            raise ValueError("replayed values differ")
-    elif actual != expected:
-        raise ValueError("replayed values differ")
+            _compare(expected[key], recorded[key], f"{path}.{key}", exact=exact)
+    elif isinstance(expected, list) and isinstance(recorded, list):
+        if len(expected) != len(recorded):
+            raise ValueError(f"{path} lengths differ")
+        for i, (x, y) in enumerate(zip(expected, recorded, strict=True)):
+            _compare(x, y, f"{path}[{i}]", exact=exact)
+    elif isinstance(expected, (float, np.floating)) and type(recorded) is float:
+        tolerance = 0 if exact else 1e-8 + 1e-10 * abs(recorded)
+        if not abs(expected - recorded) <= tolerance:
+            raise ValueError(f"{path} values differ")
+    elif type(expected) is not type(recorded) or expected != recorded:
+        raise ValueError(f"{path} values or types differ")
+
+
+def _source(record, *, reproduce):
+    code = record["code_sha256"]
+    if not isinstance(code, str) or re.fullmatch("[0-9a-f]{64}", code) is None:
+        raise ValueError("invalid recorded source fingerprint")
+    environment = record["environment"]
+    if (
+        not isinstance(environment, dict)
+        or set(environment) != {"python", "numpy"}
+        or not all(isinstance(value, str) and value.strip() for value in environment.values())
+    ):
+        raise ValueError("invalid recorded environment")
+    current = code_fingerprint()
+    if code != current and not reproduce:
+        raise ValueError(
+            "package source differs from the recorded source. Retain the original package for strict "
+            "verification or use chronal reproduce RUN to compare the numbers under this source"
+        )
+    return {
+        "recorded_code_sha256": code,
+        "current_code_sha256": current,
+        "source_matches": code == current,
+        "recorded_environment": environment,
+        "current_environment": {"python": platform.python_version(), "numpy": np.__version__},
+    }
