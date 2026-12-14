@@ -4,7 +4,7 @@ Chronal is a local research tool for chronological portfolio selection and cash-
 
 The worked fictional-price experiment chooses `trend60` from development evidence, then loses **1.461% on its separate holdout**. Its fills, commissions, constraints and frozen decision remain inspectable. A development winner is not a promise of profit.
 
-[Read the worked case](docs/presentation/README.md)
+[Read the worked case](docs/presentation/README.md) · [Recheck the numbers](#recheck-an-older-result)
 
 <picture><source media="(max-width: 600px)" srcset="docs/presentation/chronology-mobile.svg"><img src="docs/presentation/chronology.svg" alt="Actual train/development/holdout boundaries and complete net equity paths, followed by one reconciled simulated fill. The development winner loses money on its separate holdout." width="100%"></picture>
 
@@ -32,7 +32,17 @@ python -m chronal verify demo-run --replay
 
 Open `demo-run/development/report.html`, then `demo-run/holdout/report.html` in your browser. Both are self-contained; all scripts, styles and data are inline. Each report opens with its frozen candidate and region outcome. Choose **Inspect the first simulated fill** to jump to that session in the ledger; the button also works from the keyboard. Development selected the candidate; the separate holdout evaluates that choice without selecting again. The installed `chronal` command is equivalent to `python -m chronal`. Use a fresh destination for each run; existing results are never silently overwritten.
 
-Already have NumPy? The source runs directly without installing Chronal. The [checked-in demonstration](examples/demo/development/report.html) and [holdout report](examples/demo/holdout/report.html) are available immediately, with their raw data and recipes. GitHub displays HTML source; download the repository and open the file to interact with it. The historical demo predates the current package-source fingerprint, so strict current-code replay refuses it. Use the [current-source worked run](docs/presentation/README.md#why-this-new-packet-exists) for a verified replay; the historical bytes remain preserved. To open the current saved holdout locally, use [`docs/presentation/worked-run/holdout/report.html`](docs/presentation/worked-run/holdout/report.html) in your downloaded copy.
+## Recheck an older result
+
+With NumPy installed, run this from the checkout. The original [worked case](docs/presentation/README.md#why-this-new-packet-exists) and [historical demo](examples/demo/) were generated with earlier sources. Their current-source numerical check is
+
+```sh
+python -m chronal reproduce docs/presentation/worked-run
+```
+
+Check both source fingerprints, the two returned regions and the 27 holdout fills. The selected strategy lost 1.46% against a 4.53% loss for equal weight. The new report shows the gap in percentage points and labels money in account units. Both values stay tied to the frozen choice as you inspect other candidates.
+
+The [recorded holdout](docs/presentation/worked-run/holdout/report.html) remains available in a downloaded copy. Strict `verify` still requires the matching original source. The [comparison guide](docs/REPRODUCE.md) also covers the original twelve-replication study, development-only runs, numerical tolerances and recovery after an unexpected difference.
 
 ## Use the research terminal
 
@@ -104,7 +114,7 @@ python -m chronal plan --data new-prices.csv --metadata metadata.json \
   --specs proposed-candidates.json --out runs/next
 ```
 
-The packet includes development evidence, stress results and the proposal fields. It excludes holdout prices and results. The importer rejects unknown fields, duplicate keys/names, nonfinite numbers, invalid types and excessive trial counts. Your assistant supplies hypotheses; deterministic code owns fitting, risk and accounting. See [AI workflow](docs/AI_WORKFLOW.md). No LLM is called by the package, and no autonomous language-model trading loop is claimed.
+The packet includes development evidence, stress results and the proposal fields. New packets omit free-form data notes. Older packets may contain those notes. Review the actual file before sharing. It excludes holdout prices and results. The importer rejects unknown fields, duplicate keys/names, nonfinite numbers, invalid types and excessive trial counts. Your assistant supplies hypotheses; deterministic code owns fitting, risk and accounting. See [AI workflow](docs/AI_WORKFLOW.md). No LLM is called by the package, and no autonomous language-model trading loop is claimed.
 
 ## Design rationale
 

@@ -26,4 +26,12 @@ jobs:
       - run: python -m chronal verify demo-run --replay
       - run: python -m chronal study --out study-run --replications 2 --first-seed 100
       - run: python -m chronal verify study-run --replay
+      - name: Check the two offline reports and reproduce the archived numbers
+        if: matrix.python == '3.11'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.65.0 axe-core@4.12.1
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node tools/check-browser.cjs demo-run
+          python -m chronal reproduce docs/presentation/worked-run
+          python -m chronal reproduce examples/demo
+          python -m chronal reproduce examples/selection-study --study-inputs examples/selection-inputs.npy
       - run: python -m build

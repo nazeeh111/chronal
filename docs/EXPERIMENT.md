@@ -40,7 +40,17 @@ The selected candidate exceeded the baseline on **3 of 12 holdouts**. Mean holdo
 
 These outcomes demonstrate that the workflow preserves losing and favorable observations and separates selection from its next test. They do not prove calibrated statistical inference, superiority over another engine or any investable strategy. All replications share one manually chosen synthetic generator; its dependence and regime assumptions control the result. No p-value, power claim or confidence interval across real markets is reported.
 
-## Reproduce
+## Reproduce the saved study
+
+From a [source installation](REPRODUCE.md), compare the original measurements under your current package.
+
+```sh
+python -m chronal reproduce examples/selection-study --study-inputs examples/selection-inputs.npy
+```
+
+Check for 12 matching data fingerprints, three positive holdout differences and the expected mean. This checks numerical results. The separately reported source fingerprints identify both code revisions.
+
+## Run a new study
 
 ```sh
 python -m chronal study --out another-study --replications 12 --first-seed 100

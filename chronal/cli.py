@@ -6,7 +6,7 @@ import sys
 import time
 from pathlib import Path
 
-from .artifacts import make_plan, read, run_development, run_holdout, verify_bundle
+from .artifacts import make_plan, read, reproduce_bundle, run_development, run_holdout, verify_bundle
 from .data import load_csv, make_demo
 from .engine import ExecutionConfig
 from .evaluation import ResearchConfig
@@ -62,6 +62,16 @@ def parser():
     verify.add_argument(
         "--replay", action="store_true", help="also recompute models, simulations and study replications"
     )
+    reproduce = commands.add_parser(
+        "reproduce", help="compare saved numerical results with current source, including older bundles"
+    )
+    reproduce.add_argument("run", type=Path, help="completed study or run with recorded development results")
+    reproduce.add_argument(
+        "--study-inputs",
+        type=Path,
+        metavar="FILE.npy",
+        help="use preserved synthetic study values, checking every registered data fingerprint",
+    )
     validate = commands.add_parser("validate", help="validate a CSV without modifying it")
     validate.add_argument("--data", required=True, type=Path)
     validate.add_argument("--metadata", type=Path)
@@ -111,6 +121,8 @@ def main(argv=None):
                 "report": str((args.run / folder / "report.html").absolute()),
                 "metrics": {name: value["metrics"] for name, value in payload["results"].items()},
             }
+        elif args.command == "reproduce":
+            result = reproduce_bundle(args.run, study_inputs=args.study_inputs)
         elif args.command == "verify":
             result = verify_bundle(args.run, replay=args.replay)
         elif args.command == "validate":
@@ -132,7 +144,10 @@ def main(argv=None):
             result["elapsed_seconds"] = round(time.perf_counter() - started, 3)
         print(json.dumps(result, indent=2, allow_nan=False))
         return 0
-    except (ValueError, TypeError, KeyError, OSError, ArithmeticError) as error:
+    except (IndexError, AttributeError, KeyError, TypeError) as error:
+        print(f"chronal: invalid or missing record field ({error})", file=sys.stderr)
+        return 2
+    except (ValueError, OSError, ArithmeticError) as error:
         print(f"chronal: {error}", file=sys.stderr)
         return 2
 
