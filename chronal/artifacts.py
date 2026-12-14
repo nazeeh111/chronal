@@ -419,18 +419,20 @@ def verify_bundle(root, *, replay=False):
     return _check_bundle(Path(root), replay=replay, reproduce=False)
 
 
-def reproduce_bundle(root):
+def reproduce_bundle(root, *, study_inputs=None):
     """Recompute saved evidence locally. Never open an unobserved holdout."""
-    return _check_bundle(Path(root), replay=True, reproduce=True)
+    return _check_bundle(Path(root), replay=True, reproduce=True, study_inputs=study_inputs)
 
 
-def _check_bundle(root, *, replay, reproduce):
+def _check_bundle(root, *, replay, reproduce, study_inputs=None):
     if (root / "registration.json").exists():
         if (root / "plan.json").exists():
             raise ValueError("ambiguous bundle contains both a run plan and a study registration")
         from .study import verify_study
 
-        return verify_study(root, replay=replay, reproduce=reproduce)
+        return verify_study(root, replay=replay, reproduce=reproduce, study_inputs=study_inputs)
+    if study_inputs is not None:
+        raise ValueError("--study-inputs is only valid for a synthetic study")
     plan, data, specs, research, execution, identity = _load_plan(root, reproduce=reproduce)
     details = {}
     plan_hash = sha(root / "plan.json")

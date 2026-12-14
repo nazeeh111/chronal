@@ -1,7 +1,7 @@
 include LICENSE README.md CONTRIBUTING.md SECURITY.md
 recursive-include docs *.md *.svg *.json *.png
 recursive-include docs/presentation/worked-run *.csv *.html
-recursive-include examples *.json *.csv *.html
+recursive-include examples *.json *.csv *.html *.npy
 recursive-include .github *.yml
 recursive-include tools *.py *.cjs
 global-exclude __pycache__ *.py[cod] .DS_Store

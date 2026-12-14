@@ -19,7 +19,7 @@ Use the [source installation](../README.md#try-the-complete-workflow). From the 
 ```sh
 python -m chronal reproduce docs/presentation/worked-run
 python -m chronal reproduce examples/demo
-python -m chronal reproduce examples/selection-study
+python -m chronal reproduce examples/selection-study --study-inputs examples/selection-inputs.npy
 ```
 
 The worked and historical runs both select `trend60`. Their source fingerprints begin with `53ec7a03` and `9723bcd2` respectively. Each region starts a separate account with 100,000 fictional units.
@@ -41,6 +41,21 @@ python -m chronal verify fresh-seed-17 --replay
 ```
 
 The new demo uses the current code fingerprint. Keep the old directory as the provenance record. To compare another dataset, preserve its original input, declarations and candidate set. Do not change a saved plan's source or environment to make verification pass.
+
+## Why keep the study inputs?
+
+The demonstrations already contain their input CSVs. The older twelve-seed study kept only generator settings and one exact data fingerprint per seed. On a Linux build the very first regenerated panel differed from the original Mac panel. [NumPy documents when a random stream can be reproduced](https://numpy.org/doc/stable/reference/random/compatibility.html). A seed alone does not fix a numerical build.
+
+The optional [preserved array](../examples/selection-inputs.npy) contains five fictional data fields for each seed. It was reconstructed on Python 3.14.7 with NumPy 2.5.4 after matching all twelve fingerprints. Its SHA-256 is `ce0bae9fdceaf2611f5cec0661c5971e1c7b213a77a326fdaa2946434838a790`. This file is a later reconstruction. The archived directory is unchanged.
+
+The reader accepts one [NPY 1.0 array](https://numpy.org/doc/stable/reference/generated/numpy.lib.format.html) in C order, little-endian float64. The axes are registered seed, field (open, high, low, close, volume), session and asset. Shape here is `(12, 5, 756, 4)`. Chronal uses the registered schedule, metadata and asset order and checks the **entire** fingerprint before scoring each seed. The receipt reports `study_inputs` and the number of matching fingerprints. A result obtained using the array does not test the local random stream.
+
+To test your own generator build, omit `--study-inputs`. To save exact inputs on a compatible build, choose a fresh destination outside the study. The export stops before writing if any seed fails to match.
+
+```sh
+python -m tools.preserve_study examples/selection-study rebuilt-inputs.npy
+python -m chronal reproduce examples/selection-study --study-inputs rebuilt-inputs.npy
+```
 
 ## What is compared
 

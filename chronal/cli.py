@@ -66,6 +66,12 @@ def parser():
         "reproduce", help="compare saved numerical results with current source, including older bundles"
     )
     reproduce.add_argument("run", type=Path, help="completed study or run with recorded development results")
+    reproduce.add_argument(
+        "--study-inputs",
+        type=Path,
+        metavar="FILE.npy",
+        help="use preserved synthetic study values, checking every registered data fingerprint",
+    )
     validate = commands.add_parser("validate", help="validate a CSV without modifying it")
     validate.add_argument("--data", required=True, type=Path)
     validate.add_argument("--metadata", type=Path)
@@ -116,7 +122,7 @@ def main(argv=None):
                 "metrics": {name: value["metrics"] for name, value in payload["results"].items()},
             }
         elif args.command == "reproduce":
-            result = reproduce_bundle(args.run)
+            result = reproduce_bundle(args.run, study_inputs=args.study_inputs)
         elif args.command == "verify":
             result = verify_bundle(args.run, replay=args.replay)
         elif args.command == "validate":

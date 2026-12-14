@@ -9,6 +9,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import numpy as np
+
 from chronal.artifacts import (
     _compare,
     code_fingerprint,
@@ -153,6 +155,28 @@ class ReproductionTests(unittest.TestCase):
                 with patch("chronal.study._evaluate") as fn, self.assertRaises(ValueError):
                     reproduce_bundle(root)
                 fn.assert_not_called()
+
+    def test_preserved_inputs_are_exact_and_limited_to_studies(self):
+        root = REPO / "examples/selection-study"
+        original = REPO / "examples/selection-inputs.npy"
+        with self.assertRaisesRegex(ValueError, "only valid for a synthetic study"):
+            reproduce_bundle(self.development, study_inputs=original)
+        changed = self.folder / "changed.npy"
+        array = np.load(original, allow_pickle=False)
+        self.assertEqual(array.shape, (12, 5, 756, 4))
+        # A one-ULP change in volume still changes the recorded input identity.
+        array[0, 4, 0, 0] = np.nextafter(array[0, 4, 0, 0], np.inf)
+        with patch("chronal.study.evaluate_region") as evaluate:
+            for bad in [array, array[::-1], array[1:], array.astype("float32")]:
+                np.save(changed, bad, allow_pickle=False)
+                with self.assertRaisesRegex(ValueError, "seed 100|invalid study inputs"):
+                    reproduce_bundle(root, study_inputs=changed)
+            raw = original.read_bytes()
+            for bad in (raw[:-1], raw + b"x", b""):
+                changed.write_bytes(bad)
+                with self.assertRaisesRegex(ValueError, "invalid study inputs"):
+                    reproduce_bundle(root, study_inputs=changed)
+            evaluate.assert_not_called()
 
     def test_incompatible_schema_refuses_cleanly(self):
         root = self.copy(self.development)

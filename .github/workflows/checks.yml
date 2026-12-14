@@ -33,5 +33,5 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/browser/node_modules" node tools/check-browser.cjs demo-run
           python -m chronal reproduce docs/presentation/worked-run
           python -m chronal reproduce examples/demo
-          python -m chronal reproduce examples/selection-study
+          python -m chronal reproduce examples/selection-study --study-inputs examples/selection-inputs.npy
       - run: python -m build

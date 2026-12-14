@@ -2,6 +2,8 @@
 
 import csv
 import platform
+import re
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -33,13 +35,47 @@ def _recipe(replications, first_seed):
     }
 
 
-def _evaluate(registration):
+FIELDS = ("open", "high", "low", "close", "volume")
+
+
+def _read_inputs(path, registration):
+    """Check the NPY 1.0 layout before reading the fixed-size numerical payload."""
+    layout = (len(registration["seeds"]), len(FIELDS), registration["sessions"], 4)
+    try:
+        with Path(path).open("rb") as f:
+            if np.lib.format.read_magic(f) != (1, 0):
+                raise ValueError("expected NPY 1.0")
+            shape, fortran, dtype = np.lib.format.read_array_header_1_0(f)
+            if shape != layout or fortran or dtype != np.dtype("<f8"):
+                raise ValueError(f"expected C-order little-endian float64 {layout}")
+            size = int(np.prod(layout)) * 8
+            raw = f.read(size + 1)
+            if len(raw) != size:
+                raise ValueError(f"expected exactly {size} payload bytes")
+    except (EOFError, ValueError, SyntaxError) as exc:
+        raise ValueError(f"invalid study inputs: {exc}") from exc
+    return np.frombuffer(raw, dtype="<f8").reshape(layout)
+
+
+def _evaluate(registration, *, observations=None, inputs=None):
     research = ResearchConfig(**registration["research"])
     execution = ExecutionConfig(**registration["execution"])
     specs = default_specs()
     rows = []
-    for seed in registration["seeds"]:
+    for i, seed in enumerate(registration["seeds"]):
         data = make_demo(seed=seed, sessions=registration["sessions"])
+        if inputs is not None:
+            data = replace(data, **dict(zip(FIELDS, inputs[i], strict=True)))
+        if observations is not None and data.fingerprint != observations[i]["data_fingerprint"]:
+            hint = (
+                "check the supplied array and seed order"
+                if inputs is not None
+                else (
+                    "regenerated values may differ across builds. For reproduction, use "
+                    "--study-inputs with the matching preserved array"
+                )
+            )
+            raise ValueError(f"study.observations[{i}].data_fingerprint differs for seed {seed}. {hint}")
         start, boundary = research.boundaries(len(data.close))
         dev_data = data.subset(boundary)
         development = evaluate_region(dev_data, specs, research, execution, start, boundary)
@@ -98,17 +134,41 @@ def _summary(rows):
     }
 
 
+MEASURES = (
+    "development_excess_total_return",
+    "holdout_excess_total_return",
+    "development_return",
+    "holdout_return",
+    "holdout_baseline_return",
+    "holdout_max_drawdown",
+    "double_cost_development_return",
+    "delayed_development_return",
+)
+
+
 def _check_rows(root, registration, results):
+    if set(results) != {"registration", "observations", "summary"}:
+        raise ValueError("expected just registration, observations and summary in study results")
     rows = results["observations"]
     seeds = registration["seeds"]
-    _compare(seeds, [row["seed"] for row in rows], "observations for registered seeds")
+    if not isinstance(rows, list) or len(rows) != len(seeds):
+        raise ValueError("expected observations for registered seeds")
     allowed = {s.name for s in default_specs()} - {"equal"}
-    for row in rows:
-        for name, value in row.items():
-            if name.endswith(("_return", "_drawdown")) and type(value) is not float:
-                raise ValueError(f"expected a number for {name}")
-        if row["selected"] not in allowed:
-            raise ValueError("study selection outside candidate registry")
+    fields = {"seed", "data_fingerprint", "selected", *MEASURES}
+    for seed, row in zip(seeds, rows, strict=True):
+        if not isinstance(row, dict):
+            raise ValueError(f"expected observation object for seed {seed}")
+        if different := fields ^ row.keys():
+            raise ValueError(f"study fields differ for seed {seed} at {min(different)}")
+        _compare(seed, row["seed"], f"registered seeds, expected {seed}")
+        fingerprint = row["data_fingerprint"]
+        if not isinstance(fingerprint, str) or not re.fullmatch("[0-9a-f]{64}", fingerprint):
+            raise ValueError(f"invalid data_fingerprint for seed {seed}")
+        for name in MEASURES:
+            if type(row[name]) is not float:
+                raise ValueError(f"expected a floating point value for {name} at seed {seed}")
+        if not isinstance(row["selected"], str) or row["selected"] not in allowed:
+            raise ValueError(f"study selection outside candidate registry for seed {seed}")
         excess = row["holdout_return"] - row["holdout_baseline_return"]
         _compare(excess, row["holdout_excess_total_return"], "holdout excess", exact=True)
     _compare(_summary(rows), results["summary"], "study summary")
@@ -127,7 +187,7 @@ def _check_rows(root, registration, results):
             raise ValueError("study CSV has extra observations")
 
 
-def verify_study(root, *, replay=False, reproduce=False):
+def verify_study(root, *, replay=False, reproduce=False, study_inputs=None):
     """A numerical reproduction compares every registered seed under the loaded source."""
     root = Path(root)
     manifest = verify_files(root)
@@ -149,14 +209,19 @@ def verify_study(root, *, replay=False, reproduce=False):
         recipe[key] = registration[key]
     _compare(recipe, registration, "study recipe", exact=True)
     _check_rows(root, registration, results)
+    if study_inputs is not None and not reproduce:
+        raise ValueError("preserved arrays are for reproduction only")
     if replay or reproduce:
-        rows = _evaluate(recipe)
+        inputs = None if study_inputs is None else _read_inputs(study_inputs, recipe)
+        rows = _evaluate(recipe, observations=results["observations"], inputs=inputs)
         _compare({"registration": recipe, "observations": rows, "summary": _summary(rows)}, results, "study")
     if reproduce:
         return {
             "kind": "current_source_study_reproduction",
             **identity,
             "numerical_match": True,
+            "study_inputs": "regenerated" if study_inputs is None else "preserved array",
+            "input_fingerprints_matched": len(seeds),
             "results_sha256": manifest["files"]["results.json"],
             "seeds": seeds,
             "summary": results["summary"],
