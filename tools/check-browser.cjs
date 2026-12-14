@@ -37,6 +37,17 @@ async function inspect(browser, width, stage) {
   assert(await page.locator("#fill-session-only").isChecked());
   if (stage === "holdout") assert.match(await page.locator("#ledger").innerText(), /SYN_C/);
   await checkWidth();
+  const tables = await page.locator(".scroll").evaluateAll(nodes => nodes.map(el => ({
+    name: el.getAttribute("aria-label"), overflow: el.scrollWidth > el.clientWidth, stop: el.tabIndex === 0
+  })));
+  assert.equal(tables.length, 12);
+  assert(tables.every(el => el.name && el.overflow === el.stop));
+  if (width === 320) {
+    const grid = page.locator("#comparison");
+    await grid.press("ArrowRight");
+    await page.waitForFunction(() => document.querySelector("#comparison").scrollLeft > 0);
+    assert(await grid.evaluate(el => document.activeElement === el));
+  }
   await page.evaluate(axe.source);
   const errors = await page.evaluate(async () => (await window.axe.run({
     runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"]}
